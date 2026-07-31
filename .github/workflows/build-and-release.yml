@@ -1,0 +1,121 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the built modules to (e.g. v1.0.0). Must exist in the repo. Leave empty to only build and upload artifacts."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.id }}
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: fedora-44
+            image: fedora:44
+            setup: "dnf install -y git gcc make kernel-devel kmod tar gzip"
+          - id: fedora-latest
+            image: fedora:latest
+            setup: "dnf install -y git gcc make kernel-devel kmod tar gzip"
+          - id: arch-latest
+            image: archlinux:latest
+            setup: "pacman -Syu --noconfirm && pacman -S --noconfirm git base-devel linux-headers kmod tar gzip"
+    steps:
+      - name: Install toolchain and kernel headers
+        run: ${{ matrix.setup }}
+
+      - uses: actions/checkout@v4
+
+      - name: Locate kernel headers
+        id: kdir
+        run: |
+          KDIR=$(ls -d /usr/lib/modules/*/build 2>/dev/null | head -n1)
+          [ -z "$KDIR" ] && KDIR=$(ls -d /usr/src/kernels/* 2>/dev/null | head -n1)
+          [ -z "$KDIR" ] && { echo "No kernel headers found" >&2; exit 1; }
+          echo "kdir=$KDIR" >> "$GITHUB_OUTPUT"
+          echo "Using KDIR=$KDIR"
+
+      - name: Build modules
+        run: |
+          cd drivers/aic8800
+          make KDIR="${{ steps.kdir.outputs.kdir }}" modules
+          ls -la aic_load_fw/aic_load_fw.ko aic8800_fdrv/aic8800_fdrv.ko
+
+      - name: Package modules
+        id: pkg
+        run: |
+          KDIR="${{ steps.kdir.outputs.kdir }}"
+          case "$KDIR" in
+            */modules/*/build) KVER=$(basename "$(dirname "$KDIR")") ;;
+            *) KVER=$(basename "$KDIR") ;;
+          esac
+          PKG="aic8800-${KVER}-${{ matrix.id }}"
+          echo "kver=$KVER" >> "$GITHUB_OUTPUT"
+          echo "package=$PKG.tar.gz" >> "$GITHUB_OUTPUT"
+
+          mkdir -p package/fw/aic8800DC package/tools
+          cp drivers/aic8800/aic_load_fw/aic_load_fw.ko package/
+          cp drivers/aic8800/aic8800_fdrv/aic8800_fdrv.ko package/
+          cp fw/aic8800DC/* package/fw/aic8800DC/
+          cp tools/aic.rules package/tools/
+          cp tools/install.sh package/install.sh
+          chmod +x package/install.sh
+
+          tar -czf "${PKG}.tar.gz" -C package .
+          sha256sum "${PKG}.tar.gz" > "${PKG}.tar.gz.sha256"
+          cat "${PKG}.tar.gz.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aic8800-${{ matrix.id }}-${{ steps.pkg.outputs.kver }}
+          path: |
+            ${{ steps.pkg.outputs.package }}
+            ${{ steps.pkg.outputs.package }}.sha256
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag: '${TAG}'"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create/update release
+        if: steps.tag.outputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          files: dist/*.tar.gz
+          fail_on_unmatched_files: false
+          generate_release_notes: true

@@ -80,6 +80,42 @@ sudo udevadm trigger
 
 After replugging, the adapter re-enumerates as the radio (`a69c:88de`).
 
+## Prebuilt releases (GitHub Actions)
+
+`.github/workflows/build-and-release.yml` builds the modules for current
+kernels (the source targets the kernel 6.15+ cfg80211 API) and attaches the
+tarballs to a GitHub Release.
+
+Triggers:
+- Push a tag `v*` (e.g. `git tag v1.0.0 && git push origin v1.0.0`) to build
+  and publish a release.
+- Manual run via *Actions → Build & Release → Run workflow*; provide an
+  existing tag to also attach the modules to that release, or leave it empty
+  to just build and upload artifacts.
+
+Build matrix (one tarball each):
+- `fedora:44` (kernel 6.19)
+- `fedora:latest`
+- `archlinux:latest`
+
+Each tarball (`aic8800-<kernel>-<distro>.tar.gz`) contains `aic_load_fw.ko`,
+`aic8800_fdrv.ko`, the firmware, the udev rule, and `install.sh`:
+
+```sh
+tar -xzf aic8800-<kernel>-<distro>.tar.gz
+./install.sh
+```
+
+> The module must match your exact running kernel. Building against a distro
+> image whose kernel differs from yours will not produce a loadable module,
+> so build from source when your kernel is not covered by a release:
+
+```sh
+cd drivers/aic8800
+make
+sudo make install
+```
+
 ## Layout
 
 - `drivers/aic8800/aic_load_fw/`  - bootloader-stage firmware loader

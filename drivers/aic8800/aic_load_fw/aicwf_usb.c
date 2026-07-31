@@ -1855,8 +1855,14 @@ static int aicwf_usb_reset_resume(struct usb_interface *intf)
 static struct usb_device_id aicwf_usb_id_table[] = {
     {USB_DEVICE(USB_VENDOR_ID_AIC, USB_DEVICE_ID_AIC)},
     {USB_DEVICE(USB_VENDOR_ID_AIC, USB_DEVICE_ID_AIC_8801)},
-    {USB_DEVICE(USB_VENDOR_ID_AIC, USB_DEVICE_ID_AIC_8800DC)},
-    {USB_DEVICE(USB_VENDOR_ID_AIC, USB_DEVICE_ID_AIC_8800DC_V2)},
+    /*
+     * AIC8800DC / AIC8800DC_V2 (0x88dc / 0x88de) are deliberately NOT claimed
+     * here.  This bootloader-stage module has no PRODUCT_ID_AIC8800DC branch in
+     * system_config() / aicfw_download_fw(), so probing the DC dongle always
+     * bailed out at "failed with errno 0" and the radio never enumerated.
+     * aic8800_fdrv handles these PIDs end-to-end (aicwf_compat_8800dc.c,
+     * system_config_8800dc()), so let it bind the device directly.
+     */
     {USB_DEVICE(USB_VENDOR_ID_AIC, USB_DEVICE_ID_AIC_8800D80)},
     {USB_DEVICE(USB_VENDOR_ID_AIC, USB_DEVICE_ID_AIC_8800D81)},
     {USB_DEVICE(USB_VENDOR_ID_AIC, USB_DEVICE_ID_AIC_8800D40)},
